@@ -147,8 +147,8 @@ class Engine(val context: Context) {
         val p=prefs.value;request.addOption("--cache-dir",File(context.cacheDir,"network").absolutePath)
         if(p.cookieFile.isBlank())return null
         val source=File(p.cookieFile)
-        // Only YouTube reports a missing file, as before; other sites just download without signing in
-        if(!source.isFile){require(java.net.URI(url).host !in listOf("youtube.com","www.youtube.com","m.youtube.com","youtu.be")){"Cookie file missing"};return null}
+        // A missing file only means downloading without signing in
+        if(!source.isFile)return null
         if(!Rules.cookieFileCovers(source.readLines(),url))return null
         require(Regex("^[a-zA-Z0-9-]+$").matches(id))
         val dir=File(context.cacheDir,"auth").apply{mkdirs()};val jar=File(dir,"$id.txt");source.copyTo(jar,true);request.addOption("--cookies",jar.absolutePath);return jar

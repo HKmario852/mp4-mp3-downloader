@@ -33,7 +33,20 @@ public sealed partial class Downloader : IAsyncDisposable
     }
     public DownloadJob[] Jobs { get { lock (gate) return jobs.ToArray(); } }
     public DownloadGroup[] Groups { get { lock (gate) return groups.ToArray(); } }
-    public void SaveSettings(Preferences p) { p.Validate(); store.SavePreferences(p); Settings = p; }
+    /// <summary>Omni's own copy of the imported cookies.txt, so moving or deleting the exported original does not break sign-in.</summary>
+    public string ImportedCookieCopy => Path.Combine(store.DataDirectory, "auth", "cookies.txt");
+    public void SaveSettings(Preferences p)
+    {
+        p.Validate();
+        var copy = ImportedCookieCopy;
+        if (p.CookieFile.Length == 0) { if (File.Exists(copy)) File.Delete(copy); }
+        else if (!string.Equals(Path.GetFullPath(p.CookieFile), copy, StringComparison.OrdinalIgnoreCase) && File.Exists(p.CookieFile))
+        {
+            Validation.NetscapeCookieFile(p.CookieFile);
+            System.IO.Directory.CreateDirectory(Path.GetDirectoryName(copy)!); File.Copy(p.CookieFile, copy, true); p.CookieFile = copy;
+        }
+        store.SavePreferences(p); Settings = p;
+    }
     public void ReloadEditedJobs(IEnumerable<string> ids)
     {
         var selected = ids.ToHashSet(); var saved = store.Load().Where(j => selected.Contains(j.Id)).ToArray();
@@ -175,12 +188,11 @@ public sealed partial class Downloader : IAsyncDisposable
         using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);timeout.CancelAfter(TimeSpan.FromSeconds(25));
         try{return await AlbumArtwork.Source(await Analyze("https://music.youtube.com/watch?v="+id,auth,timeout.Token),timeout.Token);}catch(Exception e)when(e is DownloadException or HttpRequestException or IOException or OperationCanceledException && !ct.IsCancellationRequested){return null;}
     }
-    /// <summary>The imported cookies.txt (Settings › Network) when it signs in to this URL's site, e.g. YouTube or X.</summary>
+    /// <summary>The imported cookies.txt (Settings › Network) when it signs in to this URL's site, e.g. YouTube or X.
+    /// A missing file only means downloading without signing in (Settings › Network shows that it needs importing again).</summary>
     string? ImportedCookies(string url)
     {
-        if (Settings.CookieFile.Length == 0) return null;
-        if (!File.Exists(Settings.CookieFile))
-            return new[] { "youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be" }.Contains(new Uri(url).Host) ? throw new IOException("Cookie 檔案不存在 / Cookie file missing") : null;
+        if (Settings.CookieFile.Length == 0 || !File.Exists(Settings.CookieFile)) return null;
         return Validation.CookieFileCovers(Settings.CookieFile, url) ? Settings.CookieFile : null;
     }
     public async Task<MediaInfo> Analyze(string url, List<string>? auth = null, CancellationToken ct = default)
