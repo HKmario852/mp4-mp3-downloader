@@ -60,6 +60,11 @@ public static partial class Validation
             if (c.Domain.TrimStart('.') is not ("youtube.com" or "www.youtube.com" or "m.youtube.com") || !c.Path.StartsWith('/') || new[] { c.Name, c.Value, c.Domain, c.Path }.Any(s => s.Length > 8192 || s.Any(ch => ch < 32 || ch == 127))) throw new ArgumentException("無效 Cookie");
         }
     }
+    /// <summary>Throws unless the file looks like a Netscape cookies.txt (as browser extensions export it), at most 2 MB.</summary>
+    public static void NetscapeCookieFile(string path)
+    {
+        if (new FileInfo(path).Length > 2_000_000 || !File.ReadLines(path).Take(2).Any(s => s.Contains("Cookie File"))) throw new IOException("Invalid Netscape cookie file");
+    }
     // Hosts that share one sign-in: X still accepts twitter.com links, and youtu.be links use youtube.com cookies.
     static readonly string[][] SameSite = [["x.com", "twitter.com"], ["youtube.com", "youtu.be"]];
     /// <summary>True when the Netscape cookie file holds a cookie for the URL's site, so yt-dlp can sign in there.</summary>
