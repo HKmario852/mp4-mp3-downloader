@@ -34,6 +34,7 @@
 - 🔎 Revisa las coincidencias de AcoustID／MusicBrainz antes de importar los campos elegidos, con registros de restauración opcionales.
 - 🎧 En Windows, conserva las carpetas de música añadidas y mantiene la reproducción de la vista previa al cambiar de página.
 - 🌐 Envía enlaces de YouTube desde Chrome o Brave a la aplicación de Windows mediante la extensión.
+- 📺 En la página de un canal de YouTube, la extensión muestra todos los vídeos, Shorts y directos grabados. Elige los que quieras y descárgalos en MP4 o MP3; los que ya tienes aparecen marcados y se omiten.
 
 ## Descarga / Instalación
 

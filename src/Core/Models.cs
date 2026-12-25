@@ -5,8 +5,8 @@ namespace Omni.Core;
 public enum JobState { PendingChoice, Queued, Analyzing, Downloading, Processing, RetryWait, Paused, Completed, Failed, Cancelled }
 public enum DownloadMode { Mp4, Mp3 }
 public sealed record BrowserCookie(string Name, string Value, string Domain, string Path, bool Secure, bool HttpOnly, bool HostOnly, double? ExpirationDate);
-public sealed record IntakeRequest(string RequestId, string Url, string Mode, List<BrowserCookie>? Cookies = null, string? OutputFormat = null);
-public sealed record IntakeAck(bool Ok, string RequestId, string State, string? Error = null);
+public sealed record IntakeRequest(string RequestId, string Url, string Mode, List<BrowserCookie>? Cookies = null, string? OutputFormat = null, ChannelQuery? Channel = null);
+public sealed record IntakeAck(bool Ok, string RequestId, string State, string? Error = null, ChannelReply? Channel = null);
 public sealed partial class Preferences
 {
     public int Concurrency { get; set; } = 5;
@@ -95,6 +95,10 @@ public sealed class DownloadGroup
     public bool DiscoveryComplete { get; set; }
     public bool Notified { get; set; }
     public int DiscoveryFailures { get; set; }
+    /// <summary>Set for a whole-channel download: the channel's address (<see cref="ChannelPage.Key"/>).</summary>
+    public string? ChannelKey { get; set; }
+    /// <summary>Why Omni paused the rest of a channel download.</summary>
+    public string? Stopped { get; set; }
 }
 public sealed record MediaInfo(string Title, string Artist, string Album, string? Thumbnail, double? Duration, MediaFormat[]? Formats = null, string[]? ArtworkCandidates = null);
 public sealed record MediaFormat(string Extension, int? Height, bool Video, bool Audio, long? FileSize, double? Bitrate, string? Id = null, string? Codec = null, bool Approximate = false);

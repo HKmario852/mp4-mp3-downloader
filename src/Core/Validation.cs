@@ -51,6 +51,7 @@ public static partial class Validation
     }
     public static void Request(IntakeRequest r)
     {
+        if (r.Mode == "channel" && Guid.TryParse(r.RequestId, out _)) { ChannelPage.Validate(r); return; }
         if (!Guid.TryParse(r.RequestId, out _) || r.Mode is not ("mp3" or "mp4")) throw new ArgumentException("無效請求");
         if (r.OutputFormat is not null && !(r.Mode=="mp3" ? new[]{"mp3","opus","m4a","flac","wav"} : new[]{"mp4","mkv","webm"}).Contains(r.OutputFormat)) throw new ArgumentException("無效輸出格式");
         WebUrl(r.Url, r.Cookies?.Count > 0);

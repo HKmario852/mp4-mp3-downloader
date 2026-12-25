@@ -19,3 +19,19 @@ test('a native rejection never becomes success',async()=>{const h=harness({ack:f
 test('SPA stale sender and changing tracking/index parameters are accepted for same media',async()=>{const h=harness({current:url+'&index=20&t=3'});const r=await h.send({type:'download',mode:'mp3',url:url+'&index=10'},{...sender,url:'https://www.youtube.com/'});assert.equal(r.ok,true);assert.equal(h.sent.cookies.length,1)});
 test('private playlist page forwards profile cookies',async()=>{const u='https://www.youtube.com/playlist?list=WL';const h=harness({current:u});assert.equal((await h.send({type:'download',mode:'mp3',url:u},sender)).ok,true);assert.equal(h.sent.url,u)});
 test('navigation during cookie lookup cannot send credentials',async()=>{const h=harness({after:'https://www.youtube.com/watch?v=different'});assert.equal((await h.send({type:'download',mode:'mp3',url},sender)).ok,false);assert.equal(h.sent,undefined)});
+
+const channelUrl='https://www.youtube.com/@Example/videos';
+function channelHarness({current=channelUrl,answer=r=>({ok:true,requestId:r.requestId,channel:{}})}={}) {
+  let listener,sent;
+  const chrome={tabs:{async get(){return {url:current}}},runtime:{id:'a'.repeat(32),onMessage:{addListener(fn){listener=fn}},async sendNativeMessage(host,request){sent=request;return answer(request)}},storage:{local:{async get(){throw new Error('consent is not needed')}}},cookies:{async getAllCookieStores(){throw new Error('cookies must not be read')}}};
+  vm.runInNewContext(source,{chrome,URL,crypto:{randomUUID:()=>'b282baff-e026-4fb0-8c0e-2dd53eb65055'},Error});
+  return {send(message,from={id:'a'.repeat(32),tab:{id:3},frameId:0,url:channelUrl}){return new Promise(resolve=>listener(message,from,resolve))},get sent(){return sent}};
+}
+test('channel requests go to the app without cookies or consent',async()=>{const h=channelHarness();const query={action:'list',from:0};const r=await h.send({type:'channel',url:channelUrl,query});assert.equal(r.ok,true);assert.equal(h.sent.mode,'channel');assert.deepEqual(h.sent.channel,query);assert.equal('cookies' in h.sent,false)});
+test('channel requests work on every tab of the same channel only',async()=>{for(const [current,ok] of [['https://www.youtube.com/@Example/shorts',true],['https://www.youtube.com/@Other',false],['https://www.youtube.com/watch?v=x',false]]){const h=channelHarness({current});assert.equal((await h.send({type:'channel',url:channelUrl,query:{}})).ok,ok,current)}});
+test('channel failures say why',async()=>{
+  assert.match((await channelHarness({answer(){throw new Error('Specified native messaging host not found.')}}).send({type:'channel',url:channelUrl,query:{}})).error,/未能連接 Omni.*not found/);
+  assert.match((await channelHarness({answer:()=>({ok:false,requestId:'',error:'x'})}).send({type:'channel',url:channelUrl,query:{}})).error,/更新/);
+  assert.equal((await channelHarness({answer:r=>({ok:false,requestId:r.requestId,error:'影片清單已過期'})}).send({type:'channel',url:channelUrl,query:{}})).error,'影片清單已過期');
+  assert.match((await channelHarness({answer:r=>({ok:true,requestId:r.requestId})}).send({type:'channel',url:channelUrl,query:{}})).error,/版本過舊/);
+});

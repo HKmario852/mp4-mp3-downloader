@@ -34,6 +34,7 @@
 - 🔎 匯入前核對 AcoustID／MusicBrainz 配對，只套用選取欄位，並可保留復原記錄。
 - 🎧 Windows 會記住加入的音樂資料夾，切換頁面時繼續播放預覽音訊。
 - 🌐 透過瀏覽器擴充功能，將 Chrome 或 Brave 的 YouTube 連結傳到 Windows App。
+- 📺 在 YouTube 頻道頁面，擴充功能會列出全部影片、Shorts 與直播錄影。選好後可下載為 MP4 或 MP3；已下載的會標明並自動跳過。
 
 ## 下載／安裝
 

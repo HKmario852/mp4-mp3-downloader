@@ -9,7 +9,7 @@ using Omni.Core;
 namespace Omni.Windows;
 public partial class MainWindow : Window
 {
-    readonly Downloader engine; readonly Store store; readonly DispatcherTimer timer; readonly HashSet<string> choices = []; bool history, tagsPage, recentSelection, failures, collapsed; DownloadMode mode = DownloadMode.Mp4; string groupSignature = "";
+    readonly Downloader engine; readonly Store store; readonly DispatcherTimer timer; readonly HashSet<string> choices = []; bool history, tagsPage, recentSelection, failures, collapsed; DownloadMode mode = DownloadMode.Mp4; string groupSignature = ""; readonly HashSet<string> openGroups = [];
     public AudioPreviewSession PreviewSession {get;}=new();
     public Func<MusicMetadata> MusicServiceFactory {get;set;}=()=>new();
     public string ActiveView {get;private set;}="main"; AcoustIdReviewView? reviewView;
@@ -78,14 +78,20 @@ public partial class MainWindow : Window
         FormatFilter.Visibility = history && !tagsPage ? Visibility.Visible : Visibility.Collapsed;
         EditTagsButton.Visibility = FolderButton.Visibility = Visibility.Collapsed;
         EmptyTitle.Text = tagsPage ? "尚未有符合條件的 MP3" : "將喜歡的影音收藏到這裡";
-        var groups = engine.Groups.Where(g => engine.Jobs.Any(j => j.GroupId == g.Id && !j.IsGroupRoot && HistorySearch.Matches(j,SearchBox.Text) && (failures ? j.State == JobState.Failed : LibraryActions.InQueue(j)))).ToArray(); var sig = failures + ":" + string.Join(';', groups.Select(g => g.Id + ":" + g.Title + ":" + string.Join(',', engine.Jobs.Where(j => j.GroupId == g.Id && !j.IsGroupRoot && HistorySearch.Matches(j,SearchBox.Text) && (failures ? j.State == JobState.Failed : LibraryActions.InQueue(j))).Select(j => j.Id))));
+        var groups = engine.Groups.Where(g => engine.Jobs.Any(j => j.GroupId == g.Id && !j.IsGroupRoot && HistorySearch.Matches(j,SearchBox.Text) && (failures ? j.State == JobState.Failed : LibraryActions.InQueue(j)))).ToArray(); var sig = failures + ":" + string.Join(';', groups.Select(g => g.Id + ":" + g.Title + ":" + g.Stopped + ":" + string.Join(',', engine.Jobs.Where(j => j.GroupId == g.Id && !j.IsGroupRoot && HistorySearch.Matches(j,SearchBox.Text) && (failures ? j.State == JobState.Failed : LibraryActions.InQueue(j))).Select(j => j.Id))));
         if (groupSignature != sig)
         {
             groupSignature = sig; GroupCards.Children.Clear();
             foreach (var g in groups)
             {
-                var children = engine.Jobs.Where(j => j.GroupId == g.Id && !j.IsGroupRoot && HistorySearch.Matches(j,SearchBox.Text) && (failures ? j.State == JobState.Failed : LibraryActions.InQueue(j))).ToArray(); var exp = new Expander { Header = $"清單 · {g.Title} ({children.Length})", Foreground = Foreground, Margin = new Thickness(3, 6, 3, 6) };
-                var panel = new StackPanel(); var cancel = new Button { Content = "移除清單未完成任務" }; cancel.Click += async (_, _) => await engine.Cancel(engine.Jobs.Where(j => j.GroupId == g.Id).Select(j => j.Id)); panel.Children.Add(cancel);
+                var children = engine.Jobs.Where(j => j.GroupId == g.Id && !j.IsGroupRoot && HistorySearch.Matches(j,SearchBox.Text) && (failures ? j.State == JobState.Failed : LibraryActions.InQueue(j))).ToArray(); var exp = new Expander { Header = (g.ChannelKey is null ? UiKit.T("清單","Playlist") : UiKit.T("頻道","Channel")) + $" · {g.Title} ({children.Length})", Foreground = Foreground, Margin = new Thickness(3, 6, 3, 6), IsExpanded = openGroups.Contains(g.Id) };
+                exp.Expanded += (_, _) => openGroups.Add(g.Id); exp.Collapsed += (_, _) => openGroups.Remove(g.Id);
+                var panel = new StackPanel(); if (g.Stopped is not null) panel.Children.Add(new TextBlock { Text = g.Stopped, TextWrapping = TextWrapping.Wrap, Foreground = UiKit.Brush("#E9B65C"), Margin = new Thickness(6) });
+                var actions = new WrapPanel(); panel.Children.Add(actions);
+                if (failures) actions.Children.Add(UiKit.Button(UiKit.T("全部重試","Retry all"), () => engine.ResumeGroup(g.Id, true)));
+                else { actions.Children.Add(UiKit.Button(UiKit.T("全部暫停","Pause all"), () => _ = engine.PauseGroup(g.Id))); actions.Children.Add(UiKit.Button(UiKit.T("全部繼續","Resume all"), () => engine.ResumeGroup(g.Id, false))); }
+                // Off the UI thread: a channel can hold hundreds of videos.
+                var cancel = UiKit.Button(UiKit.T("移除清單未完成任務","Remove unfinished"), () => _ = Task.Run(() => engine.Cancel(engine.Jobs.Where(j => j.GroupId == g.Id).Select(j => j.Id)))); actions.Children.Add(cancel);
                 var list = new ListBox { MaxHeight = 150, ItemsSource = children, Background = Background, Foreground = Foreground }; var template = new DataTemplate(); var stack = new FrameworkElementFactory(typeof(StackPanel)); var name = new FrameworkElementFactory(typeof(TextBlock)); name.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("Title")); stack.AppendChild(name); var state = new FrameworkElementFactory(typeof(TextBlock)); state.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("StatusText")); state.SetValue(TextBlock.ForegroundProperty, new SolidColorBrush(Color.FromRgb(106, 149, 255))); stack.AppendChild(state); template.VisualTree = stack; list.ItemTemplate = template; VirtualizingPanel.SetIsVirtualizing(list, true); VirtualizingPanel.SetVirtualizationMode(list, VirtualizationMode.Recycling); ScrollViewer.SetCanContentScroll(list, true); panel.Children.Add(list); exp.Content = panel; GroupCards.Children.Add(exp);
             }
         }

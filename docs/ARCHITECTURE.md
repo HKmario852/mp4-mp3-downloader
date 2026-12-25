@@ -56,6 +56,16 @@ EMA 每 500 ms 取樣，α=.25；實際 byte delta 為零或非下載狀態立�
 
 取消只作用於 queued / analyzing / downloading / retryWait，排除完成及暫停；先終止並等待工作退出，再清理 task 專用 staging。暫停保留續傳檔。Android 使用上游 wrapper 的程序終止 API；不同 OEM 對衍生 FFmpeg 行程的行為仍需裝置壓力驗證。
 
+### 整個頻道
+
+擴充功能的 `channel.js` 只負責面板；清單、已下載紀錄及佇列全在 App（`Channel.cs`、`Downloader.Channel.cs`）。要求為 `mode: "channel"` 加 `channel` 欄位，舊版 App 會拒絕。影片、Shorts、直播三頁由 yt-dlp `--flat-playlist --lazy-playlist` 同時讀取，面板輪詢並分段接收（單訊息上限 256 KiB），結果快取 30 分鐘。
+
+已下載以 SQLite 紀錄為準，MP4 與 MP3 分開計算；清空歷史不影響此判斷。每次下載是一個有 `ChannelKey` 的群組，儲存於以頻道命名的子資料夾。
+
+為減少被限流，頻道影片同時最多 2 條、起點至少相隔 15 秒。YouTube 要求登入或回報流量過多時，整批暫停並保留原因，由使用者稍後繼續；連續 5 條失敗亦會停止。頻道下載一律不使用 YouTube 登入 Cookie，會員限定及年齡限制影片會列明失敗原因。
+
+`Omni.NativeHost.exe` 先檢查 App 的 Mutex：App 已開啟但忙碌時只會等待，不會再次啟動它而令視窗彈出。NativeHost 會重新編碼回應，必須與 App 一同發布。
+
 ## 8. 全欄位搜尋及歷史清空
 
 Title、URL、fileName、Artist、Album 各欄位大小寫不敏感；標準空格分詞，所有詞均須至少命中一欄位。按清空時捕捉精確 ID 快照及 X 數量，確認只隱藏該快照，不因搜尋文字或新下載變動而擴大範圍。SQLite 保留 request 去重紀錄；磁碟媒體不刪除。

@@ -58,6 +58,7 @@ See [multi-format audio, tag services, SAF recovery and verification](AUDIO-PIPE
 3. Copy the extension ID into the app's browser settings, then save and connect.
 4. Read the extension's consent prompt before enabling forwarding of local YouTube login cookies.
 5. Open a supported YouTube page and use the extension's download action. Format and quality follow app preferences.
+6. On a channel page, select **↓ 下載頻道** beside the subscribe button to list the whole channel and choose videos. This needs extension 0.2.0 and an app version that supports it.
 
 The bridge uses Native Messaging and a current-user Named Pipe. A success acknowledgement follows persistence of the received task. Video-plus-playlist URLs still require a choice in the app. The `ytdl://` fallback carries a URL and format, **no cookies**. Login is only useful for content that the account can access; it does not bypass rights or DRM restrictions.
 
