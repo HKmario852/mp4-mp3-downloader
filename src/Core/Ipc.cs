@@ -18,6 +18,8 @@ public static class Ipc
         byte[] data = System.Text.Encoding.UTF8.GetBytes(Json.Encode(message)); if (data.Length > MaxBytes) throw new InvalidDataException("訊息過大");
         byte[] prefix = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(prefix, data.Length); await stream.WriteAsync(prefix, ct); await stream.WriteAsync(data, ct); await stream.FlushAsync(ct);
     }
+    /// <summary>True when the desktop app is open, even while it is busy with another request (it holds this mutex).</summary>
+    public static bool AppRunning { get { if (!OperatingSystem.IsWindows() || !Mutex.TryOpenExisting("Local\\" + Name, out var app)) return false; app.Dispose(); return true; } }
     public static async Task<IntakeAck> Send(IntakeRequest request, int timeoutMs = 15000)
     {
         using var ct = new CancellationTokenSource(timeoutMs);

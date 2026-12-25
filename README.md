@@ -34,6 +34,7 @@
 - 🔎 Review AcoustID / MusicBrainz matches before importing selected fields, with optional undo records.
 - 🎧 On Windows, remember added music folders and keep preview audio playing while switching pages.
 - 🌐 Send YouTube links from Chrome or Brave to the Windows app through the browser extension.
+- 📺 On a YouTube channel page, the extension lists every video, Short, and live recording. Pick what you want and download it as MP4 or MP3; videos you already have are marked and skipped.
 
 ## Download / Install
 

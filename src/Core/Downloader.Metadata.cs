@@ -25,7 +25,7 @@ public sealed partial class Downloader
             Cover? cover=null;
             if(p.EmbedThumbnail&&!job.CoverUserEdited){
                 cover=lookup.Cover;
-                if(cover is null)cover=await FindSourceArtwork(job.Url,source,null,ct);
+                if(cover is null)cover=await FindSourceArtwork(job.Url,source,InChannel(job)?[]:null,ct);
             }
             ct.ThrowIfCancellationRequested();
             var current=store.Load().FirstOrDefault(j=>j.Id==job.Id);

@@ -34,6 +34,7 @@
 - 🔎 导入前核对 AcoustID／MusicBrainz 匹配，只应用选中的字段，并可保留撤销记录。
 - 🎧 Windows 会记住添加的音乐文件夹，切换页面时继续播放预览音频。
 - 🌐 通过浏览器扩展，将 Chrome 或 Brave 的 YouTube 链接发送到 Windows 应用。
+- 📺 在 YouTube 频道页面，扩展会列出全部视频、Shorts 与直播录像。选好后可下载为 MP4 或 MP3；已下载的会标明并自动跳过。
 
 ## 下载／安装
 

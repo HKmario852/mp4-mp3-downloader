@@ -5,6 +5,7 @@ The app stores preferences and download history locally. It does not upload your
 本程式只在本機儲存設定及下載紀錄，不會將媒體庫、瀏覽器 Cookie 或診斷日誌上傳 GitHub。下載請求會傳送至你選擇的影音網站。
 
 - Browser authentication forwarding requires consent in the extension. Credentials are sent to the local Windows downloader using Native Messaging and are not put in custom URLs. They expire when the application process ends.
+- Channel downloads never use browser cookies or an imported cookie file. The channel panel loads thumbnails from YouTube.
 - 自訂 Cookie 檔案包含登入權限，請勿分享。只供使用者明確選擇的 YouTube 下載使用。
 - Windows defaults to background MP3 metadata lookup after download; it can run before download or be disabled. Android automatic tag matching defaults to off, but its missing-artwork fallback can still contact MusicBrainz. Queries use titles, artists, duration or IDs; artwork is fetched from its source or Cover Art Archive. Turning off tag matching does not disable all artwork-related network requests.
 - Clipboard monitoring is off by default. When enabled, the foreground app checks for HTTPS links and offers/fills them; it never starts a download automatically. Android restricts background clipboard access.

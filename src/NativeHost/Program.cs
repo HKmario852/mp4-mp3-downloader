@@ -10,8 +10,9 @@ try
     using var timeout = new CancellationTokenSource(18000);
     var request = await Ipc.Read<IntakeRequest>(Console.OpenStandardInput(), timeout.Token); Validation.Request(request);
     IntakeAck ack;
-    try { ack = await Ipc.Send(request, 400); }
-    catch (Exception e) when (e is TimeoutException or OperationCanceledException or IOException)
+    // A busy app may answer slowly. Starting it again would bring its window to the front.
+    try { ack = await Ipc.Send(request, Ipc.AppRunning ? 15000 : 400); }
+    catch (Exception e) when (!Ipc.AppRunning && e is TimeoutException or OperationCanceledException or IOException)
     {
         Process.Start(new ProcessStartInfo(DesktopExecutable.Find(AppContext.BaseDirectory)) { UseShellExecute = false, CreateNoWindow = true, ArgumentList = { "--minimized" } });
         ack = await Ipc.Send(request, 15000);

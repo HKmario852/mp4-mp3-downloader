@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Omni",
-  "version": "0.1.4",
+  "version": "0.2.0",
   "description": "將 YouTube 影片安全交予本機 Omni。",
   "permissions": [
     "cookies",
@@ -22,7 +22,8 @@
         "https://m.youtube.com/*"
       ],
       "js": [
-        "content.js"
+        "content.js",
+        "channel.js"
       ],
       "css": [
         "content.css"

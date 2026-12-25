@@ -7,11 +7,30 @@ function mediaKey(url) {
   if (!video && !(u.pathname === '/playlist' && list)) throw new Error('請在影片或播放清單頁面下載');
   return JSON.stringify([u.origin, video || '', list]);
 }
+// The channel address without its tab; the same rule as ChannelPage in the app.
+function channelKey(url) {
+  const u = new URL(url);
+  const match = u.protocol === 'https:' && u.hostname === 'www.youtube.com' && u.pathname.match(/^\/(@[^/]+|channel\/UC[\w-]{22}|c\/[^/]+|user\/[^/]+)(?:\/|$)/);
+  if (!match) throw new Error('請在 YouTube 頻道頁面使用');
+  return match[1];
+}
+// The channel panel only talks to the local app. It never reads or sends cookies.
+async function channelRequest(message, tab) {
+  if (channelKey(message.url) !== channelKey(tab.url)) throw new Error('頁面已切換，請重新開啟頻道下載');
+  const requestId = /^[\w-]{32,36}$/.test(message.requestId || '') ? message.requestId : crypto.randomUUID();
+  let result;
+  try { result = await chrome.runtime.sendNativeMessage(HOST, { requestId, url: message.url, mode: 'channel', channel: message.query }); }
+  catch (e) { throw new Error('未能連接 Omni（' + e.message + '）。請開啟 Omni，在設定連接瀏覽器'); }
+  if (!result?.ok) throw new Error(result?.requestId ? result.error : 'Omni 沒有接受要求。請確認 Omni 已開啟，並已更新至支援頻道下載的版本');
+  if (result.requestId !== requestId || !result.channel) throw new Error('Omni 版本過舊，請先更新 Omni');
+  return result;
+}
 chrome.runtime.onMessage.addListener((message, sender, reply) => {
   (async () => {
     if (sender.id !== chrome.runtime.id || !sender.tab || sender.frameId !== 0) throw new Error("無效來源");
     const page = new URL(sender.url);
     if (page.protocol !== "https:" || !["www.youtube.com", "m.youtube.com"].includes(page.hostname)) throw new Error("無效來源");
+    if (message.type === "channel") return await channelRequest(message, await chrome.tabs.get(sender.tab.id));
     if (message.type !== "download" || !["mp3", "mp4"].includes(message.mode)) throw new Error("無效請求");
     const target = new URL(message.url);
     const key = mediaKey(target.href);

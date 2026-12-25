@@ -58,6 +58,7 @@ public sealed partial class Downloader : IAsyncDisposable
         Validation.Request(request); await intake.WaitAsync();
         try
         {
+            if (request.Channel is not null) return AcceptChannel(request);
             DownloadJob? existing; lock (gate) existing = jobs.FirstOrDefault(j => j.RequestId == request.RequestId);
             if (existing is not null) return new(true, request.RequestId, existing.State.ToString());
             var p = Settings; p.Validate();
@@ -89,12 +90,13 @@ public sealed partial class Downloader : IAsyncDisposable
             while (await timer.WaitForNextTickAsync(lifetime.Token))
             {
                 await ApplyNetworkPolicy();
+                bool channelDone = false;
                 lock (gate)
                 {
                     foreach (var id in running.Where(k => k.Value.task.IsCompleted).Select(k => k.Key).ToArray()) { running[id].ct.Dispose(); running.Remove(id); }
                     foreach (var id in metadataRunning.Where(k => k.Value.IsCompleted).Select(k => k.Key).ToArray()) metadataRunning.Remove(id);
                     if (metadataRunning.Count == 0) foreach (var j in jobs.Where(j => j.State == JobState.Completed && j.PendingMetadata).Take(1)) metadataRunning[j.Id] = Task.Run(() => EnrichCompleted(j,lifetime.Token));
-                    foreach (var j in jobs.Where(j => j.State == JobState.Queued && (NetworkPermitted?.Invoke(Settings)??true)).Take(Math.Max(0, Settings.Concurrency - running.Count)).ToArray())
+                    foreach (var j in NetworkPermitted?.Invoke(Settings) ?? true ? NextJobs() : [])
                     {
                         j.State = JobState.Analyzing; var ct = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
                         running[j.Id] = (ct, Task.Run(() => Run(j, ct.Token)));
@@ -104,18 +106,19 @@ public sealed partial class Downloader : IAsyncDisposable
                         var children = jobs.Where(j => j.GroupId == g.Id && !j.IsGroupRoot).ToArray();
                         if (children.Any(j => j.State is not (JobState.Completed or JobState.Failed or JobState.Cancelled))) continue;
                         int failed = children.Count(j => j.State == JobState.Failed) + g.DiscoveryFailures; g.Notified = true; store.SaveGroup(g);
-                        if(Settings.NotifyAll) Notify?.Invoke($"播放清單完成：{g.Title}" + (failed > 0 ? $"（含 {failed} 個失敗項目）" : ""));
+                        failuresInARow.Remove(g.Id); channelDone |= g.ChannelKey is not null;
+                        if(Settings.NotifyAll) Notify?.Invoke((g.ChannelKey is null ? "播放清單完成：" : "頻道下載完成：") + g.Title + (failed > 0 ? $"（含 {failed} 個失敗項目）" : ""));
                     }
                 }
                 var busy=Jobs.Any(j=>j.State is JobState.Queued or JobState.Analyzing or JobState.Downloading or JobState.Processing or JobState.RetryWait);
-                if(wasBusy&&!busy&&!Jobs.Any(j=>j.State is JobState.Paused or JobState.PendingChoice)&&Settings.NotifyAll)Notify?.Invoke("全部任務已結束 / All tasks finished"); wasBusy=busy;
+                if(wasBusy&&!busy&&!Jobs.Any(j=>j.State is JobState.Paused or JobState.PendingChoice)&&Settings.NotifyAll&&!channelDone)Notify?.Invoke("全部任務已結束 / All tasks finished"); wasBusy=busy;
             }
         }
         catch (OperationCanceledException) { }
     }
     async Task Run(DownloadJob j, CancellationToken ct)
     {
-        var options=j.Options??Settings;
+        var options=j.Options??Settings; var channel=InChannel(j);
         var work = JobWork(j); j.WorkPath=work; store.Save(j); System.IO.Directory.CreateDirectory(work); var cookiePath = Path.Combine(work, "cookies.txt");
         try
         {
@@ -123,7 +126,7 @@ public sealed partial class Downloader : IAsyncDisposable
             var auth = new List<string>();
             if (credentials.TryGetValue(j.Id, out var cookies)) { await File.WriteAllTextAsync(cookiePath, Validation.Netscape(cookies), ct); auth.AddRange(["--cookies", cookiePath]); }
             else if (j.HadCredentials) throw new IOException("登入憑證已過期，請從擴充功能重新傳送");
-            else if(ImportedCookies(j.Url) is { } imported){File.Copy(imported,cookiePath,true);auth.AddRange(["--cookies",cookiePath]);}
+            else if(!channel && ImportedCookies(j.Url) is { } imported){File.Copy(imported,cookiePath,true);auth.AddRange(["--cookies",cookiePath]);}
             if (j.IsGroupRoot) { await RetryOperation(j,options,async()=>{await Discover(j,auth,ct);return true;},ct); return; }
             var analysisWatch=Stopwatch.StartNew();
             var info = auth.Count==0 && analysisCache.TryGetValue(j.Url,out var cached) && DateTimeOffset.UtcNow-cached.At<TimeSpan.FromMinutes(10)
@@ -168,15 +171,15 @@ public sealed partial class Downloader : IAsyncDisposable
             if(AudioPipeline.Supported(j.Extension)&&options.Mp3MetadataMode=="after") { j.PendingMetadata=true; deferredInfo[j.Id]=info; }
             if(!await PublishFinal(j,file,work,options,ct,()=>processingWatch.Elapsed.TotalSeconds))return;
             if (j.GroupId is null && Settings.NotifyComplete) Notify?.Invoke("下載完成：" + j.Title);
-            Completed?.Invoke(j);
+            if (channel) lock (gate) failuresInARow.Remove(j.GroupId!); else Completed?.Invoke(j); // no sound or window for each video of a channel
         }
         catch (OperationCanceledException) { lock (gate) { if (j.State != JobState.Completed && j.State != JobState.Cancelled) j.State = JobState.Paused; j.PendingMetadata=false;j.Speed = 0; j.Eta = 0; store.Save(j); } }
-        catch (Exception e) { if (j.State is JobState.Cancelled or JobState.Completed) return; j.State = JobState.Failed; j.PendingMetadata=false;j.Error = e.Message; j.Stderr = e is DownloadException d ? d.Stderr : null;WriteFailureLog(j); j.Speed = 0; j.Eta = 0; store.Save(j); if (j.IsGroupRoot && j.GroupId is not null) { var g = Groups.First(x => x.Id == j.GroupId); g.DiscoveryComplete = true; g.DiscoveryFailures++; store.SaveGroup(g); } else if (j.GroupId is null && Settings.NotifyFailure) Notify?.Invoke("下載失敗：" + j.Title); }
+        catch (Exception e) { if (j.State is JobState.Cancelled or JobState.Completed) return; if (channel && StopChannel(j, e)) { lock (gate) { if (j.State != JobState.Cancelled) j.State = JobState.Paused; j.Speed = 0; j.Eta = 0; store.Save(j); } WriteFailureLog(j); return; } j.State = JobState.Failed; j.PendingMetadata=false;j.Error = e.Message; j.Stderr = e is DownloadException d ? d.Stderr : null;WriteFailureLog(j); j.Speed = 0; j.Eta = 0; store.Save(j); if (j.IsGroupRoot && j.GroupId is not null) { var g = Groups.First(x => x.Id == j.GroupId); g.DiscoveryComplete = true; g.DiscoveryFailures++; store.SaveGroup(g); } else if (j.GroupId is null && Settings.NotifyFailure) Notify?.Invoke("下載失敗：" + j.Title); }
         finally { try { if (File.Exists(cookiePath)) File.Delete(cookiePath); } catch(IOException) { } if(j.State!=JobState.Completed)deferredInfo.TryRemove(j.Id,out _);if (j.State is JobState.Completed or JobState.Cancelled or JobState.Failed) credentials.TryRemove(j.Id, out _); if(j.State==JobState.Completed&&j.Error is null || j.State==JobState.Cancelled || j.State==JobState.Failed&&Settings.CleanFailed) { try { CleanWork(j); } catch(IOException e) { j.Error="暫存清理未完成 / Temporary cleanup incomplete: "+e.Message;store.Save(j); } } }
     }
     async Task<T> RetryOperation<T>(DownloadJob j,Preferences p,Func<Task<T>> operation,CancellationToken ct) {
         for(int attempt=0;;attempt++)try{return await operation();}
-        catch(DownloadException e)when(p.AutoRetry&&attempt<p.RetryCount&&!e.Stderr.Contains("403")&&!e.Stderr.Contains("Requested format is not available",StringComparison.OrdinalIgnoreCase)&&!e.Stderr.Contains("Sign in",StringComparison.OrdinalIgnoreCase)){
+        catch(DownloadException e)when(p.AutoRetry&&attempt<p.RetryCount&&!e.Stderr.Contains("403")&&!(ChannelPage.Throttled(e.Stderr)&&InChannel(j))&&!e.Stderr.Contains("Requested format is not available",StringComparison.OrdinalIgnoreCase)&&!e.Stderr.Contains("Sign in",StringComparison.OrdinalIgnoreCase)){
             j.Retry=attempt+1;j.State=JobState.RetryWait;j.Speed=0;j.Eta=0;var seconds=Math.Min(3600,p.RetrySeconds*Math.Pow(2,attempt));j.RetryAt=DateTimeOffset.UtcNow.AddSeconds(seconds);store.Save(j);await Task.Delay(TimeSpan.FromSeconds(seconds),ct);
         }
     }
@@ -200,7 +203,7 @@ public sealed partial class Downloader : IAsyncDisposable
         Validation.WebUrl(url);
         var effectiveAuth = auth;
         if(effectiveAuth is null && ImportedCookies(url) is { } imported) effectiveAuth = ["--cookies", imported];
-        var text = await ProcessRunner.Run(YtDlp.ExecutablePath, new[] { "--ignore-config", "--js-runtimes", "deno:" + Path.Combine(binaryDir, "deno.exe"), "--no-playlist", "--dump-single-json", "--skip-download", "--no-warnings" }.Concat(["--cache-dir",Path.Combine(workDir,"network-cache")]).Concat(DownloadOptions.Network(Settings)).Concat(effectiveAuth ?? []).Concat(["--", url]), null, ct);
+        var text = await RunTool(YtDlp.ExecutablePath, new[] { "--ignore-config", "--js-runtimes", "deno:" + Path.Combine(binaryDir, "deno.exe"), "--no-playlist", "--dump-single-json", "--skip-download", "--no-warnings" }.Concat(["--cache-dir",Path.Combine(workDir,"network-cache")]).Concat(DownloadOptions.Network(Settings)).Concat(effectiveAuth ?? []).Concat(["--", url]), null, ct);
         using var doc = JsonDocument.Parse(text); var root = doc.RootElement;
         string Get(string key) => root.TryGetProperty(key, out var p) && p.ValueKind == JsonValueKind.String ? p.GetString()! : "";
         static double? Number(JsonElement element, string key) => element.TryGetProperty(key, out var n) && n.ValueKind == JsonValueKind.Number && n.TryGetDouble(out var value) ? value : null;
@@ -213,7 +216,7 @@ public sealed partial class Downloader : IAsyncDisposable
     async Task Discover(DownloadJob parent, List<string> auth, CancellationToken ct)
     {
         var group = Groups.First(g => g.Id == parent.GroupId);
-        var text = await ProcessRunner.Run(YtDlp.ExecutablePath, new[] { "--ignore-config", "--flat-playlist", "--dump-single-json", "--yes-playlist", "--skip-download" }.Concat(["--cache-dir",Path.Combine(workDir,"network-cache")]).Concat(DownloadOptions.Network(Settings)).Concat(auth).Concat(["--", parent.Url]), null, ct);
+        var text = await RunTool(YtDlp.ExecutablePath, new[] { "--ignore-config", "--flat-playlist", "--dump-single-json", "--yes-playlist", "--skip-download" }.Concat(["--cache-dir",Path.Combine(workDir,"network-cache")]).Concat(DownloadOptions.Network(Settings)).Concat(auth).Concat(["--", parent.Url]), null, ct);
         using var doc = JsonDocument.Parse(text); group.Title = doc.RootElement.GetProperty("title").GetString() ?? "播放清單";
         var directory = Path.Combine(parent.Directory, Validation.SafeName(group.Title)); var seen = new HashSet<string>();
         foreach (var item in doc.RootElement.GetProperty("entries").EnumerateArray())
@@ -236,7 +239,7 @@ public sealed partial class Downloader : IAsyncDisposable
         args.AddRange(auth); args.AddRange(["--", j.Url]); var ema = new SpeedEma(); var watch = Stopwatch.StartNew(); long previous = 0;
         using var sampleCt = CancellationTokenSource.CreateLinkedTokenSource(ct);
         var sampler = Task.Run(async () => { using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(500)); try { while (await timer.WaitForNextTickAsync(sampleCt.Token)) { var now = watch.ElapsedMilliseconds; var speed = ema.Sample(j.Bytes, j.TotalBytes, (now - previous) / 1000.0, j.State == JobState.Downloading); previous = now; j.Speed = speed.speed; j.Eta = speed.eta; } } catch (OperationCanceledException) { } });
-        try { await ProcessRunner.Run(YtDlp.ExecutablePath, args, line => { if (!line.StartsWith("OMNI:")) return; var fields = line[5..].Split('|'); if (long.TryParse(fields[0], out var b)) j.Bytes = b; if (fields.Length > 1 && long.TryParse(fields[1], out var total)) j.TotalBytes = total; j.Progress = j.TotalBytes > 0 ? Math.Min(100, 100.0 * j.Bytes / j.TotalBytes.Value) : 0; }, ct); }
+        try { await RunTool(YtDlp.ExecutablePath, args, line => { if (!line.StartsWith("OMNI:")) return; var fields = line[5..].Split('|'); if (long.TryParse(fields[0], out var b)) j.Bytes = b; if (fields.Length > 1 && long.TryParse(fields[1], out var total)) j.TotalBytes = total; j.Progress = j.TotalBytes > 0 ? Math.Min(100, 100.0 * j.Bytes / j.TotalBytes.Value) : 0; }, ct); }
         finally { sampleCt.Cancel(); await sampler; }
         // Record the audio track yt-dlp actually used, so the library can show the real source quality
         if (j.Mode == DownloadMode.Mp3 && File.Exists(sourceFile) && AudioPipeline.ParseSource(File.ReadLines(sourceFile).LastOrDefault()) is { } source) { j.SourceCodec = source.Codec; j.SourceKbps = source.Kbps; j.SourceSampleRate = source.SampleRate; store.Save(j); }
@@ -259,5 +262,5 @@ public sealed partial class Downloader : IAsyncDisposable
             var removed=Jobs.First(j=>j.Id==id);CleanWork(removed);credentials.TryRemove(id,out _);
         }
     }
-    public async ValueTask DisposeAsync() { lifetime.Cancel(); await loop; Task[] tasks; lock (gate) { foreach (var r in running.Values) r.ct.Cancel(); tasks = running.Values.Select(r => r.task).Concat(metadataRunning.Values).ToArray(); } await Task.WhenAll(tasks); credentials.Clear(); store.Checkpoint(); lifetime.Dispose(); }
+    public async ValueTask DisposeAsync() { lifetime.Cancel(); await loop; Task[] tasks; lock (gate) { foreach (var r in running.Values) r.ct.Cancel(); tasks = running.Values.Select(r => r.task).Concat(metadataRunning.Values).ToArray(); } lock (listings) tasks = [.. tasks, .. listings.Select(l => l.Work)]; await Task.WhenAll(tasks); credentials.Clear(); store.Checkpoint(); lifetime.Dispose(); }
 }
