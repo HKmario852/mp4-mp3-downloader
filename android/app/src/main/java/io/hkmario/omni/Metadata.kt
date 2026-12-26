@@ -34,26 +34,23 @@ object Metadata {
         return if(first.title==null&&first.status.contains("查無")&&artist.isNotBlank())lookupOnce(title,"",duration)else first
     }
     internal suspend fun json(url:String,musicBrainz:Boolean=true):JSONObject=withContext(Dispatchers.IO){
-        suspend fun read():JSONObject=client.newCall(request(url)).awaitResponse().use{r->if(!r.isSuccessful)throw java.io.IOException("服務暫時無法使用 (${r.code})");JSONObject(r.body!!.string())}
-        if(!musicBrainz)read()else rate.withLock{delay((next-System.currentTimeMillis()).coerceAtLeast(0));next=System.currentTimeMillis()+1000;read()}
+        var attempt=0;var body:String?=null
+        // MusicBrainz answers 503 to a share of all requests when it is overloaded, so every lookup retries.
+        suspend fun read(){client.newCall(request(url)).awaitResponse().use{r->
+            val asked=r.header("Retry-After")?.toLongOrNull();val wait=if(musicBrainz&&(r.code==429||r.code==503))retryDelay(attempt++,asked)else null
+            if(wait!=null)next=System.currentTimeMillis()+wait*1000
+            else{if(!r.isSuccessful)throw java.io.IOException("服務暫時無法使用 (${r.code})");body=r.body!!.string()}
+        }}
+        if(!musicBrainz)read()else while(body==null)rate.withLock{delay((next-System.currentTimeMillis()).coerceAtLeast(0));next=System.currentTimeMillis()+1000;read()}
+        JSONObject(body!!)
     }
+    internal fun retryDelay(attempt:Int,asked:Long?):Long?{val wait=asked?:5L;return if(attempt>=4||wait>30)null else maxOf(wait,attempt+2L)}
     private suspend fun lookupOnce(title:String,artist:String,duration:Double?):MusicResult=pool.withPermit {
         try {
             val(name,singer)=prepare(title,artist)
             fun escaped(s:String)=s.replace("\\","\\\\").replace("\"","\\\"")
             val query="recording:\"${escaped(name)}\""+if(singer.isBlank())""else" AND artist:\"${escaped(singer)}\""
-            var root:JSONObject?=null
-            for(attempt in 0..1){
-                root=rate.withLock{delay((next-System.currentTimeMillis()).coerceAtLeast(0));next=System.currentTimeMillis()+1000
-                    withContext(Dispatchers.IO){client.newCall(request("https://musicbrainz.org/ws/2/recording/?fmt=json&limit=25&query=${URLEncoder.encode(query,"UTF-8")}")).execute().use{r->
-                        if(r.code==429||r.code==503){next=System.currentTimeMillis()+((r.header("Retry-After")?.toLongOrNull()?:5L).coerceAtLeast(5L)*1000);null}
-                        else{if(!r.isSuccessful)throw java.io.IOException("MusicBrainz unavailable");JSONObject(r.body!!.string())}
-                    }}
-                }
-                if(root!=null)break
-                if(next-System.currentTimeMillis()>30000)break
-            }
-            if(root==null)return@withPermit MusicResult("MusicBrainz：服務暫時無法使用，已保留來源資料")
+            val root=json("https://musicbrainz.org/ws/2/recording/?fmt=json&limit=25&query=${URLEncoder.encode(query,"UTF-8")}")
             val matches=array(root,"recordings").filter{r->normalized(r.optString("title"))==normalized(name)&&artists(r).isNotEmpty()&&(duration==null||!r.has("length")||kotlin.math.abs(r.optDouble("length")/1000-duration)<=maxOf(8.0,duration*.04))&&
                 if(singer.isNotBlank())artists(r).any{normalized(it)==normalized(singer)}||normalized(artists(r).joinToString(" & "))==normalized(singer)
                 else r.optInt("score")>=95&&duration!=null&&duration>0&&r.has("length")&&kotlin.math.abs(r.optDouble("length")/1000-duration)<=maxOf(8.0,duration*.04)

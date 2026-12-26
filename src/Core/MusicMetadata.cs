@@ -50,22 +50,33 @@ public sealed partial class MusicMetadata
     async Task<string> Search(MusicQuery query, CancellationToken ct)
     {
         var q = $"recording:\"{Escape(query.Title)}\"" + (query.Artist.Length == 0 ? "" : $" AND artist:\"{Escape(query.Artist)}\"");
+        return await Get("recording/?fmt=json&limit=25&query=" + Uri.EscapeDataString(q),ct);
+    }
+    // MusicBrainz answers 503 to a share of all requests when it is overloaded, so every lookup retries, not only searches.
+    async Task<string> Get(string path, CancellationToken ct)
+    {
         for (int attempt = 0; ; attempt++)
         {
             await Rate.WaitAsync(ct);
             try {
                 var delay = next - DateTimeOffset.UtcNow; if (delay > TimeSpan.Zero) await Task.Delay(delay,ct);
                 next = DateTimeOffset.UtcNow.AddSeconds(1);
-                using var response = await client.GetAsync("https://musicbrainz.org/ws/2/recording/?fmt=json&limit=25&query=" + Uri.EscapeDataString(q),ct);
+                using var response = await client.GetAsync("https://musicbrainz.org/ws/2/" + path,ct);
                 if ((int)response.StatusCode is 429 or 503) {
-                    var retry = response.Headers.RetryAfter?.Delta ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow) ?? TimeSpan.FromSeconds(5);
-                    next = DateTimeOffset.UtcNow + (retry < TimeSpan.FromSeconds(5) ? TimeSpan.FromSeconds(5) : retry);
-                    if (attempt == 0 && retry <= TimeSpan.FromSeconds(30)) continue;
+                    var asked = response.Headers.RetryAfter?.Delta ?? (response.Headers.RetryAfter?.Date - DateTimeOffset.UtcNow);
+                    var wait = RetryDelay(attempt,asked); next = DateTimeOffset.UtcNow + (wait ?? asked ?? TimeSpan.FromSeconds(5));
+                    if (wait is not null) continue;
                 }
                 response.EnsureSuccessStatusCode(); return await response.Content.ReadAsStringAsync(ct);
             } finally { Rate.Release(); }
         }
     }
+    public static TimeSpan? RetryDelay(int attempt, TimeSpan? asked)
+    {
+        var wait = asked ?? TimeSpan.FromSeconds(5); var least = TimeSpan.FromSeconds(attempt + 2);
+        return attempt >= 4 || wait > TimeSpan.FromSeconds(30) ? null : wait > least ? wait : least;
+    }
+    public static bool IsBusy(Exception e) => e is HttpRequestException { StatusCode: System.Net.HttpStatusCode.TooManyRequests or System.Net.HttpStatusCode.ServiceUnavailable };
     public async Task<MusicLookup> Lookup(string title, string artist, double? duration, CancellationToken ct)
     {
         await Pool.WaitAsync(ct);
