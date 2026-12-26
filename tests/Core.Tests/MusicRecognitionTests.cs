@@ -40,4 +40,20 @@ public sealed class MusicRecognitionTests
   using var http=new HttpClient(new Handler(_=>Body(Recording)));
   await Assert.ThrowsAsync<InvalidDataException>(()=>new MusicMetadata(http).Recording(Id,"22222222-2222-2222-2222-222222222222",CancellationToken.None));
  }
+ // MusicBrainz sheds load with 503 + Retry-After: 1; one busy reply used to fail the whole recognition.
+ [Fact]public async Task BusyRepliesAreRetriedForEveryLookupNotOnlySearch(){
+  int calls=0;using var http=new HttpClient(new Handler(_=>{if(++calls>2)return Body(Recording.Replace(Release,""));var busy=new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);busy.Headers.Add("Retry-After","1");return busy;}));
+  var result=await new MusicMetadata(http).Recording(Id,null,CancellationToken.None);
+  Assert.Equal(3,calls);Assert.Equal("Song",result.Title);
+ }
+ [Fact]public async Task OtherFailuresAreNotRetried(){
+  int calls=0;using var http=new HttpClient(new Handler(_=>{calls++;return new(HttpStatusCode.NotFound);}));
+  var error=await Assert.ThrowsAsync<HttpRequestException>(()=>new MusicMetadata(http).Recording(Id,null,CancellationToken.None));
+  Assert.Equal(1,calls);Assert.False(MusicMetadata.IsBusy(error));
+  Assert.True(MusicMetadata.IsBusy(new HttpRequestException("x",null,HttpStatusCode.ServiceUnavailable)));
+ }
+ [Theory]
+ [InlineData(0,1,2)][InlineData(3,1,5)][InlineData(0,10,10)][InlineData(0,null,5)][InlineData(4,1,null)][InlineData(0,60,null)]
+ public void RetryWaitsAtLeastAsLongAsAskedAndGivesUp(int attempt,int? asked,int? expected)=>
+  Assert.Equal(expected,(int?)MusicMetadata.RetryDelay(attempt,asked is int n?TimeSpan.FromSeconds(n):null)?.TotalSeconds);
 }

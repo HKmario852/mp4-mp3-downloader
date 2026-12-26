@@ -17,13 +17,7 @@ public sealed partial class MusicMetadata
         return releases.Length==0?new[]{new MusicCandidate(id,null,Text(r,"title"),string.Join(" & ",Artists(r)),"")}:
             releases.Select(a=>new MusicCandidate(id,Text(a,"id"),Text(r,"title"),string.Join(" & ",Artists(r)),Text(a,"title"),string.Join(" · ",new[]{Text(a,"date"),Text(a,"country"),Text(a,"id")[..Math.Min(8,Text(a,"id").Length)]}.Where(x=>x.Length>0))));
     }).Where(c=>Guid.TryParse(c.RecordingId,out _)).DistinctBy(c=>(c.RecordingId,c.ReleaseId)).Take(25).ToArray();
-    async Task<JsonElement> ReadEntity(string path,CancellationToken ct){
-        await Rate.WaitAsync(ct);try{var delay=next-DateTimeOffset.UtcNow;if(delay>TimeSpan.Zero)await Task.Delay(delay,ct);next=DateTimeOffset.UtcNow.AddSeconds(1);
-            using var response=await client.GetAsync("https://musicbrainz.org/ws/2/"+path,ct);
-            if((int)response.StatusCode is 429 or 503)next=DateTimeOffset.UtcNow.AddSeconds(Math.Max(5,response.Headers.RetryAfter?.Delta?.TotalSeconds??5));
-            response.EnsureSuccessStatusCode();using var doc=JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));return doc.RootElement.Clone();
-        }finally{Rate.Release();}
-    }
+    async Task<JsonElement> ReadEntity(string path,CancellationToken ct){using var doc=JsonDocument.Parse(await Get(path,ct));return doc.RootElement.Clone();}
     public async Task<MusicCandidate[]> SearchChoices(string title,string artist,double? duration,CancellationToken ct){
         var q=Prepare(title,artist,duration);using var doc=JsonDocument.Parse(await Search(q,ct));var rows=Array(doc.RootElement,"recordings");
         if(rows.Length==0&&q.Artist.Length>0){using var fallback=JsonDocument.Parse(await Search(q with{Artist=""},ct));rows=Array(fallback.RootElement,"recordings").Select(x=>x.Clone()).ToArray();}
